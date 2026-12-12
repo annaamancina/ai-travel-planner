@@ -1,0 +1,14 @@
+# Python virtual environment (never commit installed packages)
+.venv/
+
+# Secret environment variables (API keys!)
+.env
+
+# Python cache files
+__pycache__/
+*.pyc
+*.pyo
+
+# Local database / saved trips
+*.db
+data/

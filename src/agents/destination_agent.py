@@ -1,0 +1,134 @@
+from src.agents.llm_client import generate_structured, has_valid_api_key
+from src.models import (
+    CostBreakdown,
+    DestinationOption,
+    DestinationRecommendations,
+    TripPreferences,
+)
+
+
+def build_destination_prompt(prefs: TripPreferences) -> str:
+    """Turn the structured TripPreferences object into clear instructions for Agent 1."""
+    destination_instruction = (
+        f"The user wants to discover affordable destinations automatically. "
+        f"Optional ideas they mentioned: {', '.join(prefs.destinations) or 'None'}."
+        if prefs.discover_affordable
+        else f"Focus specifically on these candidate destinations: {', '.join(prefs.destinations)}."
+    )
+
+    return f"""
+You are an expert travel planning AI agent (Agent 1: Destination Discovery).
+Recommend exactly 3 distinct, realistic travel destinations that best match the user's preferences and stay within their total budget whenever possible.
+
+USER TRIP PREFERENCES:
+- Travellers: {prefs.num_travellers}
+- Departure city/airport: {prefs.departure_city}
+- Total group budget: {prefs.total_budget:.2f} {prefs.currency} ({prefs.budget_per_person:.2f} {prefs.currency} per person)
+- Travel dates: {prefs.start_date.isoformat()} to {prefs.end_date.isoformat()} ({prefs.trip_days} days)
+- Date flexibility: {prefs.date_flexibility}
+- Destination preference: {destination_instruction}
+- Trip types: {', '.join(prefs.trip_types)}
+- Accommodation preference: {prefs.accommodation_preference}
+- Preferred transport: {', '.join(prefs.transport_preferences)}
+- Personal interests & activities: {prefs.interests or 'Open to suggestions'}
+
+RULES:
+1. All cost estimates MUST be in {prefs.currency} and represent the TOTAL for all {prefs.num_travellers} traveller(s) across all {prefs.trip_days} days.
+2. Be realistic about transport costs from {prefs.departure_city}.
+3. Make the 3 options meaningfully different (e.g., best value, best overall match, hidden gem).
+""".strip()
+
+
+def discover_destinations(prefs: TripPreferences) -> DestinationRecommendations:
+    """Call Gemini via our shared helper and return validated DestinationRecommendations."""
+    prompt = build_destination_prompt(prefs)
+    return generate_structured(prompt, DestinationRecommendations, temperature=0.7)
+
+
+def get_demo_destinations(prefs: TripPreferences) -> DestinationRecommendations:
+    """Return realistic sample data so you can test the UI before adding an API key."""
+    budget = prefs.total_budget
+    return DestinationRecommendations(
+        summary_note=(
+            f"Demo Mode: Showing 3 sample destinations tailored for {prefs.num_travellers} "
+            f"traveller(s) from {prefs.departure_city} for {prefs.trip_days} days."
+        ),
+        recommendations=[
+            DestinationOption(
+                city="Valencia",
+                country="Spain",
+                tagline="Sunny Mediterranean beaches, historic old town, and unbeatable food value.",
+                why_it_fits=(
+                    f"Great match for {', '.join(prefs.trip_types[:2])} trips with lower lodging "
+                    f"and dining costs than Barcelona or Madrid."
+                ),
+                best_transport_option=f"Direct flight from {prefs.departure_city} (~2h)",
+                estimated_costs=CostBreakdown(
+                    transport=round(budget * 0.25, 0),
+                    accommodation=round(budget * 0.35, 0),
+                    food=round(budget * 0.20, 0),
+                    activities=round(budget * 0.12, 0),
+                ),
+                highlights=[
+                    "Explore the futuristic City of Arts and Sciences",
+                    "Cycle through the lush Turia Gardens",
+                    "Sample authentic paella near Malvarrosa Beach",
+                    "Wander the Central Market & historic Carmen district",
+                ],
+                budget_tip="Grab a Valencia Tourist Card for unlimited public transit and museum discounts.",
+            ),
+            DestinationOption(
+                city="Lisbon",
+                country="Portugal",
+                tagline="Charming hillside trams, coastal viewpoints, and vibrant local culture.",
+                why_it_fits=(
+                    "Offers a rich mix of culture, coastal day trips, and lively neighborhoods "
+                    "that are easy to explore on foot or by public transit."
+                ),
+                best_transport_option=f"Direct flight from {prefs.departure_city} (~2.5h)",
+                estimated_costs=CostBreakdown(
+                    transport=round(budget * 0.28, 0),
+                    accommodation=round(budget * 0.36, 0),
+                    food=round(budget * 0.19, 0),
+                    activities=round(budget * 0.14, 0),
+                ),
+                highlights=[
+                    "Ride historic Tram 28 through Alfama",
+                    "Day trip by train to Sintra's fairytale palaces",
+                    "Sunset views from Miradouro da Senhora do Monte",
+                    "Pastéis de nata tasting in Belém",
+                ],
+                budget_tip="Use a rechargeable Navegante metro/tram card instead of single tickets.",
+            ),
+            DestinationOption(
+                city="Kraków",
+                country="Poland",
+                tagline="Walkable medieval beauty, rich history, and one of Europe's best budget gems.",
+                why_it_fits=(
+                    "Stretches your budget significantly further, leaving room for upgraded stays "
+                    "and guided day trips."
+                ),
+                best_transport_option=f"Budget flight from {prefs.departure_city} (~2h)",
+                estimated_costs=CostBreakdown(
+                    transport=round(budget * 0.20, 0),
+                    accommodation=round(budget * 0.28, 0),
+                    food=round(budget * 0.18, 0),
+                    activities=round(budget * 0.14, 0),
+                ),
+                highlights=[
+                    "Stroll Europe's largest medieval Main Market Square",
+                    "Tour Wawel Royal Castle & Kazimierz district",
+                    "Visit the Wieliczka Salt Mine",
+                    "Try traditional pierogi at a local milk bar",
+                ],
+                budget_tip="Book Wieliczka Salt Mine tickets online in advance to avoid tour markups.",
+            ),
+        ],
+    )
+
+
+__all__ = [
+    "discover_destinations",
+    "get_demo_destinations",
+    "has_valid_api_key",
+]
