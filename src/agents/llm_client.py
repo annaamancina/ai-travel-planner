@@ -21,9 +21,20 @@ T = TypeVar("T", bound=BaseModel)
 
 
 def get_api_key() -> str:
-    """Load GEMINI_API_KEY from the local .env file (if present)."""
+    """Load GEMINI_API_KEY from local .env or Streamlit Cloud st.secrets."""
     load_dotenv(override=True)
-    return os.getenv("GEMINI_API_KEY", "").strip()
+    env_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if env_key and env_key != "your_api_key_here":
+        return env_key
+    try:
+        import streamlit as st
+
+        secret_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+        if secret_key:
+            return secret_key
+    except Exception:
+        pass
+    return env_key
 
 
 def has_valid_api_key() -> bool:
