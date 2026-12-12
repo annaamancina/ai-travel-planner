@@ -3,7 +3,7 @@ from datetime import timedelta
 from html import escape
 
 from src.agents.llm_client import generate_structured
-from src.maps import _trail_points, waymarked_trails_url
+from src.maps import _trail_points, ground_itinerary_coordinates, waymarked_trails_url
 from src.models import (
     ActivityOption,
     DayPlan,
@@ -50,7 +50,9 @@ EXACT TRAVEL CALENDAR (USE THESE REAL DAYS OF THE WEEK):
 {calendar_days}
 
 TRIP DETAILS:
-- Travellers: {prefs.num_travellers}
+- Travellers: {prefs.num_travellers} ({prefs.travel_group})
+- Travelling with child/kids: {'YES (ages: ' + (prefs.children_ages or 'unspecified') + ') — pace days for a child (kid-friendly meals, breaks, manageable walks, stroller/family-friendly hikes)!' if prefs.travelling_with_kids else 'No'}
+- Travelling with pets/animals: {'YES (' + (prefs.pet_details or 'pet/dog') + ') — prioritize pet-friendly stays, dog-friendly beaches/trails, outdoor restaurants, and pet transport rules!' if prefs.travelling_with_pets else 'No'}
 - Departure city/airport: {prefs.departure_city}
 - Dates: {prefs.start_date.isoformat()} to {prefs.end_date.isoformat()} ({prefs.trip_days} days)
 - Total budget: {prefs.total_budget:.2f} {prefs.currency}
@@ -58,7 +60,9 @@ TRIP DETAILS:
 - Accommodation preference: {prefs.accommodation_preference}
 - Transport preferences: {', '.join(prefs.transport_preferences)}
 - Trip style: {', '.join(prefs.trip_types)}
+- User's own custom trip idea: {prefs.custom_trip_idea or 'None'}
 - Personal interests: {prefs.interests or 'Balanced experience'}
+- Mobility / Accessibility needs: {'YES — prioritize step-free routes, wheelchair/reduced-mobility accessible attractions, minimal walking strain, and flat accessible paths instead of steep hikes!' if prefs.accessibility_needs else 'Standard mobility'}
 
 USER'S SELECTED ACTIVITIES (MUST include all of these across the days):
 {activities_text}
@@ -70,8 +74,8 @@ RULES:
 4. Account for arrival on Day 1 and departure on Day {prefs.trip_days}.
 5. Include specific local meal suggestions each day that fit the user's budget.
 6. All cost numbers MUST be in {prefs.currency} for the whole group of {prefs.num_travellers} traveller(s).
-7. Populate `map_spots` with 5 to 8 real places in/around {destination.city}, {destination.country} (towns, beaches, landmarks, markets) with accurate GPS latitude & longitude.
-8. Populate `hiking_trails` with 2 to 4 real local trekking, coastal walk, or hiking paths near {destination.city}, {destination.country}. For EACH trail, provide accurate trailhead latitude/longitude, distance in km, duration, elevation gain, practical safety/gear tips, AND 5 to 8 ordered `route_waypoints` tracing the actual path from Start to Finish (with real GPS coordinates along the trail).
+7. Populate `map_spots` with 5 to 8 real, official OpenStreetMap-searchable place names in/around {destination.city}, {destination.country} (exact town names, beaches, miradors, plazas, or landmarks—never generic labels).
+8. Populate `hiking_trails` with 2 to 4 real local trekking, coastal walk, or hiking paths near {destination.city}, {destination.country}. For EACH trail, provide a real searchable `start_point`, distance in km, duration, elevation gain, practical safety/gear tips, AND 4 to 7 ordered `route_waypoints` where EVERY waypoint `label` is a real, named, searchable local landmark, beach, peak, mirador, or village along the path (so our OpenStreetMap geocoder can snap every point accurately onto land).
 """.strip()
 
 
@@ -80,9 +84,10 @@ def build_itinerary(
     destination: DestinationOption,
     selected_activities: list[ActivityOption],
 ) -> TripItinerary:
-    """Call Gemini to assemble the final day-by-day itinerary with map spots & hikes."""
+    """Call Gemini to assemble the itinerary, then snap all GPS points to real OpenStreetMap land coordinates."""
     prompt = build_itinerary_prompt(prefs, destination, selected_activities)
-    return generate_structured(prompt, TripItinerary, temperature=0.6)
+    itinerary = generate_structured(prompt, TripItinerary, temperature=0.6)
+    return ground_itinerary_coordinates(itinerary, destination.city, destination.country)
 
 
 def refine_itinerary(
@@ -115,7 +120,8 @@ RULES:
 3. Update `map_spots`, `hiking_trails` (including 5-8 ordered `route_waypoints` per trail), and `estimated_final_total` if the change adds or removes locations/hikes/costs.
 4. Keep all costs in {prefs.currency} for all {prefs.num_travellers} traveller(s).
 """.strip()
-    return generate_structured(prompt, TripItinerary, temperature=0.5)
+    itinerary = generate_structured(prompt, TripItinerary, temperature=0.5)
+    return ground_itinerary_coordinates(itinerary, destination.city, destination.country)
 
 
 def get_demo_itinerary(

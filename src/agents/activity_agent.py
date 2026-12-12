@@ -12,6 +12,18 @@ def build_activity_prompt(
     destination: DestinationOption,
 ) -> str:
     """Create the prompt for Agent 2 (Local Options & Budget Estimator)."""
+    kids_note = (
+        f"Travelling with child/children (ages: {prefs.children_ages or 'unspecified'}) — include fun, safe, child-friendly options!"
+        if prefs.travelling_with_kids
+        else "No children specified"
+    )
+
+    pets_note = (
+        f"Travelling with pet(s) ({prefs.pet_details or 'pet/dog'}) — prioritize pet-friendly beaches, parks, trails, and outdoor terraces!"
+        if prefs.travelling_with_pets
+        else "No pets"
+    )
+
     return f"""
 You are an expert local travel curator (Agent 2: Location Activities & Budget Estimator).
 The user selected **{destination.city}, {destination.country}** for their trip.
@@ -19,10 +31,13 @@ Propose 8 to 10 diverse, realistic, location-specific activities and experiences
 
 TRIP CONTEXT:
 - Destination: {destination.city}, {destination.country}
-- Travellers: {prefs.num_travellers}
+- Travellers: {prefs.num_travellers} ({prefs.travel_group})
+- Children: {kids_note}
+- Pets / Animals: {pets_note}
 - Duration: {prefs.trip_days} days ({prefs.start_date.isoformat()} to {prefs.end_date.isoformat()})
 - Total group budget: {prefs.total_budget:.2f} {prefs.currency}
 - Trip style: {', '.join(prefs.trip_types)}
+- User's own custom trip idea: {prefs.custom_trip_idea or 'None'}
 - Personal interests: {prefs.interests or 'General mix of top highlights and local gems'}
 
 RULES:

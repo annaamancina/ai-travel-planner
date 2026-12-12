@@ -24,6 +24,20 @@ def build_guide_prompt(
         else "Include general walking gear appropriate for the destination."
     )
 
+    kids_packing_note = (
+        f"IMPORTANT: The traveller is a parent/mum travelling with a child/children (ages: {prefs.children_ages or 'unspecified'}). "
+        "Include specific, age-appropriate child essentials in `essential` and `useful` (e.g., child ID/passport & travel consent if travelling solo with a minor, stroller/baby carrier, diapers/wipes if toddler, kids' sun hat & SPF 50+, pediatric fever/first-aid meds, snacks/water bottle, favorite comfort item/travel entertainment)!"
+        if prefs.travelling_with_kids
+        else "No children specified."
+    )
+
+    pets_packing_note = (
+        f"IMPORTANT: Travelling with pet(s) ({prefs.pet_details or 'dog/cat'}). "
+        "Include essential pet travel items in `essential` and `useful` (EU Pet Passport / microchip & rabies vaccination papers, carrier/harness, leash & muzzle if required on public transit/ferries, collapsible water bowl, waste bags, pet food & meds, towel/blanket)!"
+        if prefs.travelling_with_pets
+        else "No pets."
+    )
+
     return f"""
 You are a seasoned travel writer and packing expert (Agent 5: Packing & Local Culture Guide).
 Create a tailored **priority-based packing list** and a **rich local cultural guide** for **{destination.city}, {destination.country}**.
@@ -31,8 +45,11 @@ Create a tailored **priority-based packing list** and a **rich local cultural gu
 TRIP CONTEXT:
 - Destination: {destination.city}, {destination.country}
 - Travel dates: {prefs.start_date.isoformat()} to {prefs.end_date.isoformat()} ({prefs.trip_days} days)
-- Travellers: {prefs.num_travellers}
+- Travellers: {prefs.num_travellers} ({prefs.travel_group})
+- Children / Mum & Child context: {kids_packing_note}
+- Pets / Animals context: {pets_packing_note}
 - Trip style: {', '.join(prefs.trip_types)}
+- User's own custom trip idea: {prefs.custom_trip_idea or 'None'}
 - Accommodation: {prefs.accommodation_preference}
 - Transport: {', '.join(prefs.transport_preferences)}
 - Personal interests: {prefs.interests or 'General exploration'}

@@ -26,9 +26,20 @@ from src.agents.research_agent import (
     ask_travel_research_agent,
     search_live_web_info,
 )
+from src.agents.safety_agent import (
+    generate_safety_and_accessibility_report,
+    get_demo_safety_report,
+)
 from src.database import delete_saved_trip, list_saved_trips, save_trip
-from src.maps import build_trail_gpx, build_trail_map_html, waymarked_trails_url
+from src.maps import (
+    build_trail_gpx,
+    build_trail_map_html,
+    ground_itinerary_coordinates,
+    waymarked_trails_url,
+)
 from src.models import (
+    AccessibilityHealthSafetyReport,
+    ActivityOption,
     DestinationActivities,
     DestinationOption,
     DestinationRecommendations,
@@ -130,6 +141,16 @@ else:
     st.caption("Start in **Tab 1** to enter your travel preferences, then move across the tabs!")
 
 # Constants for dropdowns
+TRAVEL_GROUP_OPTIONS = [
+    "Solo",
+    "Couple",
+    "Friends",
+    "Mum / Parent with Child",
+    "Family with Kids",
+    "Multi-generational Family",
+    "Work / Bleisure",
+    "Other (write my own)",
+]
 TRIP_TYPE_OPTIONS = [
     "City Break",
     "Beach",
@@ -246,8 +267,26 @@ def render_itinerary_view(
         )
 
     if map_rows:
-        st.markdown(f"### 🗺️ Map of {selected_dest.city} & Hiking Trailheads")
-        st.caption("🔵 Blue pins = towns, beaches & landmarks  |  🟢 Green pins = trekking & hiking trailheads")
+        m_head, m_btn = st.columns([3, 1.3])
+        with m_head:
+            st.markdown(f"### 🗺️ Map of {selected_dest.city} & Hiking Trailheads")
+            st.caption(
+                "🔵 Blue pins = towns, beaches & landmarks  |  🟢 Green pins = trekking & hiking trailheads (verified via OpenStreetMap)"
+            )
+        with m_btn:
+            if st.button(
+                "📍 Snap Pins to Land (OSM)",
+                key="snap_osm_pins_btn",
+                use_container_width=True,
+                help="Re-verify all map pins and trail waypoints against real OpenStreetMap land coordinates.",
+            ):
+                with st.spinner("Snapping map pins & trail waypoints to real OpenStreetMap coordinates..."):
+                    fixed = ground_itinerary_coordinates(
+                        itinerary, selected_dest.city, selected_dest.country
+                    )
+                st.session_state["final_itinerary"] = fixed
+                st.success("All map pins & trail waypoints snapped to verified OpenStreetMap land coordinates!")
+                st.rerun()
         map_df = pd.DataFrame(map_rows)
         st.map(map_df, latitude="lat", longitude="lon", color="color", size=60)
 
@@ -410,15 +449,16 @@ def render_itinerary_view(
 
 
 # ==============================================================================
-# MAIN 5-TAB NAVIGATION
+# MAIN 6-TAB NAVIGATION
 # ==============================================================================
-tab_prefs, tab_dest, tab_acts, tab_itin, tab_research = st.tabs(
+tab_prefs, tab_dest, tab_acts, tab_itin, tab_research, tab_safety = st.tabs(
     [
         "1️⃣ Trip Preferences",
         "2️⃣ Destinations",
         "3️⃣ Activities & Budget",
         "4️⃣ Itinerary, Maps & Guide",
         "5️⃣ Live Research & Museum Hours",
+        "6️⃣ ♿ Accessibility, Health & Safety",
     ]
 )
 
@@ -446,15 +486,35 @@ with tab_prefs:
         saved.transport_preferences if saved else ["Flight", "Public Transit"]
     )
     default_interests = saved.interests if saved else ""
+    default_custom_idea = getattr(saved, "custom_trip_idea", "") if saved else ""
+    default_accessibility = (
+        getattr(saved, "accessibility_needs", False) if saved else False
+    )
+    saved_group = getattr(saved, "travel_group", "Couple") if saved else "Couple"
+    if saved_group in TRAVEL_GROUP_OPTIONS:
+        default_group_idx = TRAVEL_GROUP_OPTIONS.index(saved_group)
+        default_custom_group = ""
+    else:
+        default_group_idx = TRAVEL_GROUP_OPTIONS.index("Other (write my own)")
+        default_custom_group = saved_group
+    default_with_kids = getattr(saved, "travelling_with_kids", False) if saved else False
+    default_kids_ages = getattr(saved, "children_ages", "") if saved else ""
+    default_with_pets = getattr(saved, "travelling_with_pets", False) if saved else False
+    default_pet_details = getattr(saved, "pet_details", "") if saved else ""
 
     with st.form("trip_preferences_form"):
-        st.subheader("1. Basics & Departure")
+        st.subheader("1. Basics, Travel Group & Children")
         col1, col2 = st.columns(2)
         with col1:
             departure_city = st.text_input(
                 "Departure city or airport",
                 value=default_departure,
                 placeholder="e.g., Milan (MXP), Rome, London...",
+            )
+            travel_group_choice = st.selectbox(
+                "Kind of voyage / Who is travelling?",
+                options=TRAVEL_GROUP_OPTIONS,
+                index=default_group_idx,
             )
         with col2:
             num_travellers = st.number_input(
@@ -463,6 +523,37 @@ with tab_prefs:
                 max_value=20,
                 value=default_travellers,
                 step=1,
+            )
+            custom_travel_group = st.text_input(
+                "Or write your own travel group / vibe (optional)",
+                value=default_custom_group,
+                placeholder="e.g., 4 university friends, mum & toddler, honeymoon...",
+            )
+
+        k_col1, k_col2 = st.columns([1.2, 1])
+        with k_col1:
+            travelling_with_kids = st.toggle(
+                "👶 Travelling with a child / son / kids (adds kid-friendly plans & packing items)",
+                value=default_with_kids,
+            )
+        with k_col2:
+            children_ages = st.text_input(
+                "Child / children's age(s) (optional)",
+                value=default_kids_ages,
+                placeholder="e.g., 3 years old, or 6 and 10",
+            )
+
+        p_col1, p_col2 = st.columns([1.2, 1])
+        with p_col1:
+            travelling_with_pets = st.toggle(
+                "🐾 Travelling with a pet / animal (pet-friendly stays, beaches, packing & vet tips)",
+                value=default_with_pets,
+            )
+        with p_col2:
+            pet_details = st.text_input(
+                "Pet type & size (optional)",
+                value=default_pet_details,
+                placeholder="e.g., Small dog (6 kg), large dog, cat...",
             )
 
         st.subheader("2. Budget")
@@ -540,6 +631,18 @@ with tab_prefs:
                 height=100,
             )
 
+        custom_trip_idea = st.text_input(
+            "✨ Write your own trip idea / custom style, stay, or transport (optional)",
+            value=default_custom_idea,
+            placeholder="e.g., Campervan road trip, surf & yoga retreat, agriturismo with pool, slow train journey...",
+        )
+
+        accessibility_needs = st.toggle(
+            "♿ Reduced mobility / wheelchair accessibility needed (step-free & low-walking routes)",
+            value=default_accessibility,
+            help="When enabled, all agents prioritize step-free routes, accessible transport, and flat walks.",
+        )
+
         submitted = st.form_submit_button(
             "Save & Validate Trip Preferences",
             type="primary",
@@ -551,10 +654,31 @@ with tab_prefs:
             item.strip() for item in destinations_raw.split(",") if item.strip()
         ]
         budget_type = "per_person" if budget_type_label == "Per person" else "total"
+        final_travel_group = (
+            custom_travel_group.strip()
+            if custom_travel_group.strip()
+            else (
+                "Custom group"
+                if travel_group_choice == "Other (write my own)"
+                else travel_group_choice
+            )
+        )
+        # Auto-enable kids mode if they selected Mum/Parent with Child or Family with Kids or entered ages
+        has_kids = (
+            travelling_with_kids
+            or travel_group_choice in ("Mum / Parent with Child", "Family with Kids")
+            or bool(children_ages.strip())
+        )
+        has_pets = travelling_with_pets or bool(pet_details.strip())
         try:
             prefs = TripPreferences(
                 num_travellers=int(num_travellers),
                 departure_city=departure_city,
+                travel_group=final_travel_group,
+                travelling_with_kids=has_kids,
+                children_ages=children_ages.strip(),
+                travelling_with_pets=has_pets,
+                pet_details=pet_details.strip(),
                 budget_amount=float(budget_amount),
                 budget_type=budget_type,
                 currency=currency,
@@ -567,6 +691,8 @@ with tab_prefs:
                 accommodation_preference=accommodation_preference,
                 transport_preferences=transport_preferences,
                 interests=interests.strip(),
+                custom_trip_idea=custom_trip_idea.strip(),
+                accessibility_needs=accessibility_needs,
             )
             st.session_state["trip_preferences"] = prefs
             save_last_preferences(prefs)
@@ -729,6 +855,60 @@ with tab_acts:
                     st.write(act.description)
                     if checked:
                         selected_activities.append(act)
+
+        # --- Let the user add their OWN custom activity idea! ---
+        st.markdown("#### ➕ Add Your Own Activity Idea")
+        custom_acts_key = f"custom_activities_{selected_dest.city}"
+        if custom_acts_key not in st.session_state:
+            st.session_state[custom_acts_key] = []
+
+        ca1, ca2, ca3 = st.columns([3, 1.2, 1])
+        with ca1:
+            custom_act_title = st.text_input(
+                "Your own activity idea",
+                placeholder="e.g., Sunset catamaran tour, visit a local playground, ceramic workshop...",
+                key="custom_act_title_input",
+                label_visibility="collapsed",
+            )
+        with ca2:
+            custom_act_cost = st.number_input(
+                f"Est. group cost ({prefs.currency})",
+                min_value=0.0,
+                max_value=5000.0,
+                value=0.0,
+                step=10.0,
+                key="custom_act_cost_input",
+                label_visibility="collapsed",
+            )
+        with ca3:
+            if st.button("➕ Add Idea", use_container_width=True):
+                if custom_act_title.strip():
+                    st.session_state[custom_acts_key].append(
+                        ActivityOption(
+                            title=custom_act_title.strip(),
+                            category="Local Gem",
+                            description="User's personal activity idea.",
+                            duration_hours=2.0,
+                            estimated_cost_group=float(custom_act_cost),
+                            recommended_time="Afternoon",
+                        )
+                    )
+                    st.rerun()
+
+        for c_idx, c_act in enumerate(st.session_state[custom_acts_key]):
+            c_col1, c_col2 = st.columns([5, 1])
+            with c_col1:
+                c_checked = st.checkbox(
+                    f"✨ **{c_act.title}** — `{prefs.currency} {c_act.estimated_cost_group:,.0f} (your idea)`",
+                    value=True,
+                    key=f"custom_act_chk_{selected_dest.city}_{c_idx}",
+                )
+                if c_checked:
+                    selected_activities.append(c_act)
+            with c_col2:
+                if st.button("🗑️", key=f"del_custom_act_{c_idx}"):
+                    st.session_state[custom_acts_key].pop(c_idx)
+                    st.rerun()
 
         base_costs = (
             selected_dest.estimated_costs.transport
@@ -922,3 +1102,140 @@ with tab_research:
                             f"**Step {step_idx}:** `{trace['tool_name']}` with `{trace['arguments']}`"
                         )
                         st.json(trace["result"])
+
+# --- TAB 6: ACCESSIBILITY, HEALTHCARE, INSURANCE & GEOPOLITICAL SAFETY ---
+with tab_safety:
+    if "trip_preferences" not in st.session_state:
+        st.info("Save your trip preferences in **Tab 1️⃣** first to generate a personalized Accessibility, Health & Safety report.")
+    else:
+        prefs = st.session_state["trip_preferences"]
+        default_city_check = active_dest.city if active_dest else ""
+        default_country_check = active_dest.country if active_dest else ""
+
+        st.subheader("♿ Accessibility, Nearby Hospitals, Health Insurance & Safety")
+        st.caption(
+            "Dedicated guide for travellers with walking difficulties / reduced mobility, nearby hospitals pinned on OpenStreetMap, recommended health insurance (assicurazione sanitaria), and geopolitical safety."
+        )
+
+        sc1, sc2 = st.columns(2)
+        with sc1:
+            check_city = st.text_input(
+                "Destination city / island to check",
+                value=default_city_check,
+                placeholder="e.g., Costa Calma, Valencia, Tokyo...",
+                key="safety_city_input",
+            )
+        with sc2:
+            check_country = st.text_input(
+                "Country (optional)",
+                value=default_country_check,
+                placeholder="e.g., Spain, Japan, Morocco...",
+                key="safety_country_input",
+            )
+
+        if st.button(
+            "♿ Generate Accessibility, Health & Safety Report",
+            type="primary",
+            use_container_width=True,
+        ):
+            target_city = check_city.strip()
+            if not target_city:
+                st.warning("Please enter a destination city or select one in Tab 2 first.")
+            else:
+                try:
+                    with st.spinner(
+                        f"Agent 6 is checking accessibility, nearby hospitals (OpenStreetMap), health insurance & safety for {target_city}..."
+                    ):
+                        if use_demo_mode:
+                            report = get_demo_safety_report(
+                                prefs, active_dest, custom_city=target_city
+                            )
+                        else:
+                            report = generate_safety_and_accessibility_report(
+                                prefs=prefs,
+                                destination_name=target_city,
+                                country_name=check_country.strip(),
+                            )
+                    st.session_state["safety_report"] = report
+                except Exception as exc:
+                    st.error(f"Could not generate Accessibility & Safety report: {exc}")
+
+        if "safety_report" in st.session_state:
+            report: AccessibilityHealthSafetyReport = st.session_state["safety_report"]
+            acc = report.accessibility
+            health = report.health_and_insurance
+            safe = report.safety_and_geopolitics
+
+            st.divider()
+            st.markdown(f"## Report for {report.destination_label}")
+
+            # Top summary badges
+            b1, b2, b3 = st.columns(3)
+            b1.metric("♿ Accessibility Rating", acc.overall_rating)
+            b2.metric("🛡️ Safety Level", safe.safety_level)
+            b3.metric("🚑 Emergency Number", health.emergency_numbers.split("(")[0].strip())
+
+            # 1. Mobility & Wheelchair Accessibility
+            st.markdown("### ♿ Mobility & Wheelchair Accessibility")
+            with st.container(border=True):
+                st.markdown(f"**Terrain & Pavements:** {acc.terrain_and_pavement}")
+                st.markdown(f"**Accessible Transport & Transfers:** {acc.accessible_transport}")
+                st.markdown("**Step-Free Attractions, Boardwalks & Accessible Beaches:**")
+                for item in acc.accessible_attractions_and_beaches:
+                    st.write(f"- {item}")
+                st.markdown("**Practical Mobility Tips:**")
+                for tip in acc.practical_mobility_tips:
+                    st.write(f"- {tip}")
+
+            # 2. Nearby Hospitals & Health Insurance
+            st.markdown("### 🏥 Nearby Hospitals & Health Insurance (Assicurazione Sanitaria)")
+            st.error(f"🚨 **Local Emergency Numbers:** {health.emergency_numbers}")
+
+            h_col1, h_col2 = st.columns(2)
+            with h_col1:
+                with st.container(border=True):
+                    st.markdown("#### 🛡️ Recommended Health Insurance")
+                    for ins in health.recommended_insurance:
+                        st.write(f"- {ins}")
+                    st.markdown(f"**Healthcare System:** {health.healthcare_overview}")
+                    st.info(f"💊 **Pharmacies & Meds:** {health.pharmacy_and_medication_tips}")
+
+            with h_col2:
+                with st.container(border=True):
+                    st.markdown("#### 🏥 Nearby Hospitals & Clinics (Verified on OSM)")
+                    hosp_rows = []
+                    for hosp in health.hospitals_and_clinics:
+                        gmaps = f"https://www.google.com/maps/search/?api=1&query={hosp.latitude},{hosp.longitude}"
+                        st.markdown(
+                            f"- **{hosp.name}** (*{hosp.facility_type}*) — {hosp.note} ([Directions]({gmaps}))"
+                        )
+                        hosp_rows.append(
+                            {
+                                "lat": hosp.latitude,
+                                "lon": hosp.longitude,
+                                "color": "#dc2626",
+                            }
+                        )
+                    if hosp_rows:
+                        st.map(
+                            pd.DataFrame(hosp_rows),
+                            latitude="lat",
+                            longitude="lon",
+                            color="color",
+                            size=80,
+                        )
+
+            # 3. Geopolitical Situation & Safety
+            st.markdown("### 🌍 Geopolitical Situation & Destination Safety")
+            with st.container(border=True):
+                st.markdown(f"**Geopolitical Stability:** {safe.geopolitical_summary}")
+                st.markdown(f"**Street Safety & Scams:** {safe.street_safety_and_scams}")
+                st.markdown(
+                    f"**Environmental & Natural Hazards:** {safe.environmental_and_health_hazards}"
+                )
+                st.warning(
+                    "📌 **Always verify live government travel advisories before departure:** "
+                    "[Viaggiare Sicuri (Italia)](https://www.viaggiaresicuri.it/) • "
+                    "[UK FCDO Travel Advice](https://www.gov.uk/foreign-travel-advice) • "
+                    "[US State Dept Advisories](https://travel.state.gov/content/travel/en/traveladvisories/traveladvisories.html)"
+                )

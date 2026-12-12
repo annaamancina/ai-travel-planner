@@ -16,18 +16,33 @@ def build_destination_prompt(prefs: TripPreferences) -> str:
         else f"Focus specifically on these candidate destinations: {', '.join(prefs.destinations)}."
     )
 
+    kids_note = (
+        f"YES — travelling with child/children (ages: {prefs.children_ages or 'unspecified'}). Prioritize child-friendly, safe destinations with reasonable travel times."
+        if prefs.travelling_with_kids
+        else "No children specified"
+    )
+
+    pets_note = (
+        f"YES — travelling with pet(s): {prefs.pet_details or 'pet/dog'}. Prioritize pet-friendly destinations, pet-friendly stays, and practical pet transport (train/car/ferry/cabin flight)."
+        if prefs.travelling_with_pets
+        else "No pets"
+    )
+
     return f"""
 You are an expert travel planning AI agent (Agent 1: Destination Discovery).
 Recommend exactly 3 distinct, realistic travel destinations that best match the user's preferences and stay within their total budget whenever possible.
 
 USER TRIP PREFERENCES:
-- Travellers: {prefs.num_travellers}
+- Travellers: {prefs.num_travellers} ({prefs.travel_group})
+- Travelling with child/kids: {kids_note}
+- Travelling with pets/animals: {pets_note}
 - Departure city/airport: {prefs.departure_city}
 - Total group budget: {prefs.total_budget:.2f} {prefs.currency} ({prefs.budget_per_person:.2f} {prefs.currency} per person)
 - Travel dates: {prefs.start_date.isoformat()} to {prefs.end_date.isoformat()} ({prefs.trip_days} days)
 - Date flexibility: {prefs.date_flexibility}
 - Destination preference: {destination_instruction}
 - Trip types: {', '.join(prefs.trip_types)}
+- User's own custom trip idea / notes: {prefs.custom_trip_idea or 'None'}
 - Accommodation preference: {prefs.accommodation_preference}
 - Preferred transport: {', '.join(prefs.transport_preferences)}
 - Personal interests & activities: {prefs.interests or 'Open to suggestions'}

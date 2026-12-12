@@ -10,6 +10,14 @@ class TripPreferences(BaseModel):
     # 1. Travellers & Departure
     num_travellers: int = Field(ge=1, le=20, description="Number of people travelling")
     departure_city: str = Field(min_length=2, description="Departure city or airport")
+    travel_group: str = Field(
+        default="Couple",
+        description="Who is travelling (e.g., Solo, Couple, Friends, Mum with child, Family, or custom)",
+    )
+    travelling_with_kids: bool = False
+    children_ages: str = ""
+    travelling_with_pets: bool = False
+    pet_details: str = ""
 
     # 2. Budget
     budget_amount: float = Field(gt=0, description="Budget figure entered by the user")
@@ -42,6 +50,8 @@ class TripPreferences(BaseModel):
     ]
     transport_preferences: list[str] = Field(min_length=1)
     interests: str = ""
+    custom_trip_idea: str = ""
+    accessibility_needs: bool = False
 
     @model_validator(mode="after")
     def validate_trip_rules(self) -> "TripPreferences":
@@ -318,5 +328,93 @@ class TripGuideAndPacking(BaseModel):
     destination_label: str
     packing: PackingList
     guide: LocalGuide
+
+
+# --- Version 3: Accessibility, Nearby Hospitals, Health Insurance & Geopolitical Safety ---
+
+
+class HospitalInfo(BaseModel):
+    """A nearby hospital, urgent care, or medical center."""
+
+    name: str
+    facility_type: Literal["General Hospital", "Urgent Care / Clinic", "Medical Center", "Pharmacy / First Aid"]
+    note: str = Field(description="Brief note on services, distance, or emergency availability")
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
+class AccessibilityInfo(BaseModel):
+    """Mobility and wheelchair accessibility guidance for the destination."""
+
+    overall_rating: Literal["High", "Moderate", "Challenging"]
+    terrain_and_pavement: str = Field(
+        description="Notes on hills, cobblestones, sidewalks, ramps, and step-free promenades"
+    )
+    accessible_transport: str = Field(
+        description="Wheelchair-accessible buses, trains, taxis, airport PRM assistance, and rentals"
+    )
+    accessible_attractions_and_beaches: list[str] = Field(
+        min_length=3,
+        max_length=6,
+        description="Specific step-free landmarks, museums, boardwalks, or accessible beaches",
+    )
+    practical_mobility_tips: list[str] = Field(
+        min_length=3,
+        max_length=5,
+        description="Actionable tips for travellers with reduced mobility",
+    )
+
+
+class HealthAndInsuranceInfo(BaseModel):
+    """Healthcare access, nearby hospitals, and recommended health insurance."""
+
+    emergency_numbers: str = Field(
+        description="Local emergency numbers (e.g., 112 for EU ambulance/police/fire)"
+    )
+    healthcare_overview: str = Field(
+        description="Summary of local public/private healthcare quality and English-speaking clinics"
+    )
+    recommended_insurance: list[str] = Field(
+        min_length=3,
+        max_length=6,
+        description="Specific health insurance recommendations (e.g., EHIC/TEAM card, private travel medical coverage, repatriation, pre-existing conditions)",
+    )
+    pharmacy_and_medication_tips: str = Field(
+        description="Tips on local pharmacies, bringing prescriptions, and medical documentation"
+    )
+    hospitals_and_clinics: list[HospitalInfo] = Field(
+        min_length=2,
+        max_length=6,
+        description="Real hospitals, clinics, or medical centers near the destination",
+    )
+
+
+class SafetyAndGeopoliticalInfo(BaseModel):
+    """Neutral overview of safety, geopolitical stability, and local hazards."""
+
+    safety_level: Literal[
+        "Generally Safe",
+        "Exercise Normal Caution",
+        "Exercise Increased Caution",
+        "High Caution — Check Official Advisories",
+    ]
+    geopolitical_summary: str = Field(
+        description="Neutral, factual overview of the country/region's current geopolitical stability and any travel-relevant context"
+    )
+    street_safety_and_scams: str = Field(
+        description="Practical advice on petty crime, pickpocketing, and neighborhood safety"
+    )
+    environmental_and_health_hazards: str = Field(
+        description="Weather/heat, ocean currents, tap water safety, or natural risks"
+    )
+
+
+class AccessibilityHealthSafetyReport(BaseModel):
+    """Structured report returned by Agent 6 (Accessibility, Health & Safety)."""
+
+    destination_label: str
+    accessibility: AccessibilityInfo
+    health_and_insurance: HealthAndInsuranceInfo
+    safety_and_geopolitics: SafetyAndGeopoliticalInfo
 
 
