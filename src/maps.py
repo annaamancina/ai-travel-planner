@@ -1,6 +1,7 @@
 import json
 import math
 import re
+from concurrent.futures import ThreadPoolExecutor
 from html import escape
 
 import requests
@@ -38,53 +39,14 @@ def _clean_place_query(label: str) -> str:
     return cleaned.strip()
 
 
-def _geocode_with_photon(
-    query: str,
-    ref_lat: float | None = None,
-    ref_lon: float | None = None,
-    max_km: float | None = None,
-) -> tuple[float, float] | None:
-    """Look up a real OpenStreetMap land coordinate using Komoot's Photon API."""
-    params: dict[str, object] = {"q": query, "limit": 5}
-    if ref_lat is not None and ref_lon is not None:
-        params["lat"] = ref_lat
-        params["lon"] = ref_lon
-
-    try:
-        resp = requests.get(
-            "https://photon.komoot.io/api/",
-            params=params,
-            headers=HTTP_HEADERS,
-            timeout=6,
-        )
-        resp.raise_for_status()
-        features = resp.json().get("features") or []
-    except Exception:
-        return None
-
-    for feat in features:
-        coords = (feat.get("geometry") or {}).get("coordinates")
-        if not coords or len(coords) < 2:
-            continue
-        lon, lat = float(coords[0]), float(coords[1])
-        if (
-            max_km is not None
-            and ref_lat is not None
-            and ref_lon is not None
-            and _distance_km(ref_lat, ref_lon, lat, lon) > max_km
-        ):
-            continue
-        return (lat, lon)
-    return None
-
-
 def _geocode_with_nominatim(
     query: str,
     ref_lat: float | None = None,
     ref_lon: float | None = None,
     max_km: float | None = None,
+    session: requests.Session | None = None,
 ) -> tuple[float, float] | None:
-    """Fallback OpenStreetMap Nominatim geocoder bounded near the destination."""
+    """Fast OpenStreetMap Nominatim geocoder bounded near the destination."""
     params: dict[str, object] = {"q": query, "format": "json", "limit": 3}
     if ref_lat is not None and ref_lon is not None:
         delta = 0.75
@@ -93,12 +55,13 @@ def _geocode_with_nominatim(
         )
         params["bounded"] = 1
 
+    client = session or requests
     try:
-        resp = requests.get(
+        resp = client.get(
             "https://nominatim.openstreetmap.org/search",
             params=params,
             headers=HTTP_HEADERS,
-            timeout=6,
+            timeout=3.0,
         )
         resp.raise_for_status()
         items = resp.json() or []
@@ -125,18 +88,24 @@ def geocode_near(
     ref_lat: float,
     ref_lon: float,
     max_km: float = 80.0,
+    session: requests.Session | None = None,
 ) -> tuple[float, float] | None:
-    """Resolve a place name to verified OpenStreetMap land coordinates near the destination."""
+    """Resolve a place name to verified OpenStreetMap land coordinates quickly (~0.3s)."""
     clean = _clean_place_query(place_name)
     if len(clean) < 2:
         return None
 
-    for query in (clean, f"{clean}, {city}", f"{clean}, {country}"):
-        hit = _geocode_with_photon(query, ref_lat, ref_lon, max_km=max_km)
-        if hit is not None:
-            return hit
+    hit = _geocode_with_nominatim(
+        clean, ref_lat, ref_lon, max_km=max_km, session=session
+    )
+    if hit is not None:
+        return hit
 
-    return _geocode_with_nominatim(clean, ref_lat, ref_lon, max_km=max_km)
+    if city.lower() not in clean.lower():
+        return _geocode_with_nominatim(
+            f"{clean}, {city}", ref_lat, ref_lon, max_km=max_km, session=session
+        )
+    return None
 
 
 def ground_itinerary_coordinates(
@@ -144,24 +113,48 @@ def ground_itinerary_coordinates(
     city: str,
     country: str,
 ) -> TripItinerary:
-    """Replace LLM-guessed GPS coordinates with real OpenStreetMap land coordinates."""
-    center = _geocode_with_photon(f"{city}, {country}") or _geocode_with_nominatim(
-        f"{city}, {country}"
-    )
+    """Replace LLM-guessed GPS coordinates with real OpenStreetMap land coordinates fast."""
+    session = requests.Session()
+    session.headers.update(HTTP_HEADERS)
+
+    center = _geocode_with_nominatim(f"{city}, {country}", session=session)
     if center is None:
         return itinerary
 
     ref_lat, ref_lon = center
 
+    # Collect unique place names to geocode cleanly in parallel
+    queries_to_resolve: set[str] = set()
+    for spot in itinerary.map_spots:
+        queries_to_resolve.add(spot.name)
+    for trail in itinerary.hiking_trails:
+        queries_to_resolve.add(trail.start_point)
+        queries_to_resolve.add(trail.name)
+        for wp in getattr(trail, "route_waypoints", None) or []:
+            queries_to_resolve.add(wp.label)
+
+    resolved: dict[str, tuple[float, float] | None] = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {
+            name: pool.submit(
+                geocode_near, name, city, country, ref_lat, ref_lon, 80.0, session
+            )
+            for name in queries_to_resolve
+        }
+        for name, fut in futures.items():
+            try:
+                resolved[name] = fut.result(timeout=4)
+            except Exception:
+                resolved[name] = None
+
     # 1. Ground all MapSpots onto real land coordinates
     grounded_spots: list[MapSpot] = []
     for spot in itinerary.map_spots:
-        hit = geocode_near(spot.name, city, country, ref_lat, ref_lon, max_km=80.0)
+        hit = resolved.get(spot.name)
         if hit is not None:
             grounded_spots.append(
                 spot.model_copy(update={"latitude": hit[0], "longitude": hit[1]})
             )
-    # Always ensure at least the destination center pin exists
     if not grounded_spots:
         grounded_spots.append(
             MapSpot(
@@ -176,22 +169,17 @@ def ground_itinerary_coordinates(
     # 2. Ground each HikingTrail trailhead and its ordered waypoints
     grounded_trails: list[HikingTrail] = []
     for trail in itinerary.hiking_trails:
-        trail_hit = (
-            geocode_near(trail.start_point, city, country, ref_lat, ref_lon, max_km=80.0)
-            or geocode_near(trail.name, city, country, ref_lat, ref_lon, max_km=80.0)
-        )
+        trail_hit = resolved.get(trail.start_point) or resolved.get(trail.name)
         t_lat, t_lon = trail_hit if trail_hit is not None else (ref_lat, ref_lon)
 
         grounded_wps: list[TrailWaypoint] = []
-        raw_wps = getattr(trail, "route_waypoints", None) or []
-        for wp in raw_wps:
-            wp_hit = geocode_near(wp.label, city, country, t_lat, t_lon, max_km=35.0)
-            if wp_hit is not None:
+        for wp in getattr(trail, "route_waypoints", None) or []:
+            wp_hit = resolved.get(wp.label)
+            if wp_hit is not None and _distance_km(t_lat, t_lon, wp_hit[0], wp_hit[1]) <= 45.0:
                 grounded_wps.append(
                     wp.model_copy(update={"latitude": wp_hit[0], "longitude": wp_hit[1]})
                 )
 
-        # Ensure the start point itself is always waypoint 1 if geocoded waypoints are sparse
         if not grounded_wps:
             grounded_wps.append(
                 TrailWaypoint(
@@ -201,7 +189,6 @@ def ground_itinerary_coordinates(
                 )
             )
         else:
-            # Align trailhead to first verified waypoint so pins match cleanly
             t_lat, t_lon = grounded_wps[0].latitude, grounded_wps[0].longitude
 
         grounded_trails.append(
@@ -228,16 +215,18 @@ def ground_hospital_coordinates(
     country: str,
 ) -> AccessibilityHealthSafetyReport:
     """Snap hospital & clinic pins in the Health & Safety report to real OpenStreetMap land coordinates."""
-    center = _geocode_with_photon(f"{city}, {country}") or _geocode_with_nominatim(
-        f"{city}, {country}"
-    )
+    session = requests.Session()
+    session.headers.update(HTTP_HEADERS)
+    center = _geocode_with_nominatim(f"{city}, {country}", session=session)
     if center is None:
         return report
 
     ref_lat, ref_lon = center
     grounded_hospitals: list[HospitalInfo] = []
     for hosp in report.health_and_insurance.hospitals_and_clinics:
-        hit = geocode_near(hosp.name, city, country, ref_lat, ref_lon, max_km=90.0)
+        hit = geocode_near(
+            hosp.name, city, country, ref_lat, ref_lon, max_km=90.0, session=session
+        )
         if hit is not None:
             grounded_hospitals.append(
                 hosp.model_copy(update={"latitude": hit[0], "longitude": hit[1]})
@@ -254,7 +243,32 @@ def ground_hospital_coordinates(
     updated_health = report.health_and_insurance.model_copy(
         update={"hospitals_and_clinics": grounded_hospitals}
     )
-    return report.model_copy(update={"health_and_insurance": updated_health})
+
+    updated_pet = report.pet_travel
+    if updated_pet is not None and updated_pet.nearby_vets:
+        grounded_vets: list[HospitalInfo] = []
+        for vet in updated_pet.nearby_vets:
+            vhit = geocode_near(
+                vet.name, city, country, ref_lat, ref_lon, max_km=90.0, session=session
+            )
+            if vhit is not None:
+                grounded_vets.append(
+                    vet.model_copy(update={"latitude": vhit[0], "longitude": vhit[1]})
+                )
+            elif _distance_km(ref_lat, ref_lon, vet.latitude, vet.longitude) <= 90.0:
+                grounded_vets.append(vet)
+            else:
+                grounded_vets.append(
+                    vet.model_copy(update={"latitude": ref_lat, "longitude": ref_lon})
+                )
+        updated_pet = updated_pet.model_copy(update={"nearby_vets": grounded_vets})
+
+    return report.model_copy(
+        update={
+            "health_and_insurance": updated_health,
+            "pet_travel": updated_pet,
+        }
+    )
 
 
 def _trail_points(trail: HikingTrail) -> list[dict]:

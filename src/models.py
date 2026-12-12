@@ -409,6 +409,30 @@ class SafetyAndGeopoliticalInfo(BaseModel):
     )
 
 
+class PetTravelInfo(BaseModel):
+    """Destination-specific pet travel rules, dog-friendly spots, and nearby vets."""
+
+    entry_and_documents: str = Field(
+        description="Required pet documents & vaccines (EU Pet Passport, microchip, rabies, special country rules)"
+    )
+    local_transport_rules: str = Field(
+        description="Practical rules for flights/airlines, trains, buses, and ferries with a pet"
+    )
+    pet_friendly_spots: list[str] = Field(
+        min_length=3,
+        max_length=6,
+        description="Real dog-friendly beaches, parks, trails, or outdoor areas in this destination",
+    )
+    vet_and_health_tips: str = Field(
+        description="Local pet health advice (heat/paw protection, parasites, emergency vet access)"
+    )
+    nearby_vets: list[HospitalInfo] = Field(
+        min_length=1,
+        max_length=4,
+        description="Real veterinary clinics or 24h emergency vets near the destination",
+    )
+
+
 class AccessibilityHealthSafetyReport(BaseModel):
     """Structured report returned by Agent 6 (Accessibility, Health & Safety)."""
 
@@ -416,5 +440,42 @@ class AccessibilityHealthSafetyReport(BaseModel):
     accessibility: AccessibilityInfo
     health_and_insurance: HealthAndInsuranceInfo
     safety_and_geopolitics: SafetyAndGeopoliticalInfo
+    pet_travel: PetTravelInfo | None = None
+
+
+# --- Dining Recommendations (Tab 5: Restaurants & Places to Eat by Typology & Price) ---
+
+
+class RestaurantSpot(BaseModel):
+    """One recommended restaurant, market, café, or street-food spot."""
+
+    name: str
+    typology: str = Field(
+        description="Kind of place (e.g., Local Tavern, Pizzeria, Street Food, Seafood, Bakery, Fine Dining, or matching the user's request)"
+    )
+    price_tier: Literal["€ (Budget)", "€€ (Mid-Range)", "€€€ (Upscale)"]
+    avg_cost_per_person: str = Field(
+        description="Realistic average meal cost per person (e.g. 'EUR 10-15' or 'EUR 25-35')"
+    )
+    neighborhood: str = Field(description="Area or neighborhood of the city")
+    must_try_dish: str = Field(description="Signature dish or item to order here")
+    why_go: str = Field(description="1-2 sentences on atmosphere and why locals/travellers love it")
+    practical_note: str = Field(
+        description="Helpful tip (reservation needed, outdoor terrace, kid/pet/wheelchair friendly)"
+    )
+
+
+class DiningRecommendations(BaseModel):
+    """Structured list of restaurants & places to eat divided by typology and price."""
+
+    destination_label: str
+    dining_overview: str = Field(
+        description="Short overview of local food culture, typical meal hours, and price expectations"
+    )
+    places: list[RestaurantSpot] = Field(
+        min_length=8,
+        max_length=14,
+        description="9 to 12 real, diverse places to eat spanning multiple typologies and all 3 price tiers",
+    )
 
 

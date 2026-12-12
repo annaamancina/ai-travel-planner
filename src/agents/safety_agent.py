@@ -6,6 +6,7 @@ from src.models import (
     DestinationOption,
     HealthAndInsuranceInfo,
     HospitalInfo,
+    PetTravelInfo,
     SafetyAndGeopoliticalInfo,
     TripPreferences,
 )
@@ -61,6 +62,8 @@ RULES:
 3. GEOPOLITICAL & SAFETY SITUATION:
    - Give a calm, neutral, factual summary of geopolitical stability, regional safety context, street crime/scams, and environmental hazards (heat, ocean currents, tap water).
    - Never invent fake crises; if the destination is politically stable, state that clearly while reminding the user to check official government advisories before departure.
+4. PET TRAVEL & VETERINARY GUIDE (`pet_travel`):
+   - Always populate `pet_travel` with practical entry/vaccine rules (e.g. EU Pet Passport, microchip, rabies), realistic flight/train/ferry pet rules, 3-5 real dog-friendly beaches/parks/trails in {location}, local pet health tips, and 2-3 real veterinary clinics or 24h emergency vets near {location}.
 """.strip()
 
 
@@ -152,5 +155,30 @@ def get_demo_safety_report(
             environmental_and_health_hazards=(
                 "Strong sun and warm temperatures in summer (stay hydrated and use SPF); always obey beach flag warnings for ocean currents."
             ),
+        ),
+        pet_travel=PetTravelInfo(
+            entry_and_documents=(
+                "EU Pet Passport, ISO microchip, and valid rabies vaccination (given at least 21 days before travel)."
+            ),
+            local_transport_rules=(
+                "Small pets in carriers are allowed on many regional trains and select airlines (check cabin weight limits ~8 kg; Ryanair/easyJet do not carry pets). Bring a leash and muzzle for ferries or public buses."
+            ),
+            pet_friendly_spots=[
+                f"Designated dog-friendly beach section near {city}",
+                f"Main urban park / riverfront greenway in {city}",
+                "Shaded coastal promenade walks (early morning & sunset)",
+            ],
+            vet_and_health_tips=(
+                "Avoid hot pavement at midday, carry fresh water, and check flea/tick/sandfly prevention with your vet before travelling to Mediterranean areas."
+            ),
+            nearby_vets=[
+                HospitalInfo(
+                    name=f"Hospital Veterinario 24h {city}",
+                    facility_type="Urgent Care / Clinic",
+                    note="24/7 emergency veterinary hospital.",
+                    latitude=39.4690,
+                    longitude=-0.3770,
+                ),
+            ],
         ),
     )

@@ -4,8 +4,18 @@ from dataclasses import dataclass
 from google import genai
 from google.genai import types
 
-from src.agents.llm_client import DEFAULT_MODEL, get_api_key, has_valid_api_key
-from src.models import DestinationOption, TripPreferences
+from src.agents.llm_client import (
+    DEFAULT_MODEL,
+    generate_structured,
+    get_api_key,
+    has_valid_api_key,
+)
+from src.models import (
+    DestinationOption,
+    DiningRecommendations,
+    RestaurantSpot,
+    TripPreferences,
+)
 from src.tools.travel_tools import (
     convert_currency,
     get_city_weather,
@@ -215,4 +225,161 @@ def search_live_web_info(
     return AgentResearchReply(
         answer=response.text or "No live search answer returned.",
         tool_trace=trace,
+    )
+
+
+def recommend_restaurants(
+    prefs: TripPreferences,
+    city: str,
+    country: str = "",
+    max_meal_budget: float | None = None,
+    preferred_restaurant_style: str = "",
+) -> DiningRecommendations:
+    """Recommend real restaurants & food spots tailored to user's own meal budget and restaurant style."""
+    location = f"{city}, {country}".strip(", ")
+    special_needs = []
+    if prefs.travelling_with_kids:
+        special_needs.append(
+            f"Travelling with child/children ({prefs.children_ages or 'kids'}) — note kid-friendly options."
+        )
+    if prefs.travelling_with_pets:
+        special_needs.append(
+            f"Travelling with pet ({prefs.pet_details or 'pet'}) — note outdoor terraces / pet-friendly spots."
+        )
+    if prefs.accessibility_needs:
+        special_needs.append(
+            "Reduced mobility / wheelchair accessibility needed — note step-free access where relevant."
+        )
+    special_text = " ".join(special_needs) or "Standard adult dining preferences."
+
+    budget_rule = (
+        f"STRICT MEAL BUDGET: Keep average cost per person at or under {max_meal_budget:.0f} {prefs.currency} per meal!"
+        if (max_meal_budget is not None and max_meal_budget > 0)
+        else "Cover a mix of price tiers (€ Budget, €€ Mid-Range, €€€ Upscale)."
+    )
+    style_rule = (
+        f"USER'S REQUESTED KIND OF RESTAURANT / CUISINE: '{preferred_restaurant_style}'. Prioritize places that match this style!"
+        if preferred_restaurant_style.strip()
+        else "Cover a natural variety of local restaurant typologies."
+    )
+
+    prompt = f"""
+You are a local food critic and travel dining curator.
+Recommend 8 to 12 REAL, well-known, well-loved restaurants and places to eat in **{location}**.
+
+TRIP CONTEXT:
+- Destination: {location}
+- Travellers: {prefs.num_travellers} ({prefs.travel_group})
+- Currency: {prefs.currency}
+- Special notes: {special_text}
+
+USER DINING PREFERENCES:
+- {budget_rule}
+- {style_rule}
+
+RULES:
+1. Express `avg_cost_per_person` in {prefs.currency} (e.g., '{prefs.currency} 12-18').
+2. Give each place a clear, natural `typology` label that reflects what the user asked for (e.g., 'Pizzeria', 'Local Tavern', 'Ramen', 'Seafood', 'Vegan Café', 'Street Food', etc.).
+3. Recommend REAL places that actually exist in {location}, with accurate neighborhoods and signature dishes.
+""".strip()
+
+    return generate_structured(prompt, DiningRecommendations, temperature=0.6)
+
+
+def get_demo_restaurants(
+    prefs: TripPreferences,
+    city: str,
+    country: str = "",
+) -> DiningRecommendations:
+    """Sample dining guide for Demo Mode."""
+    loc = f"{city}, {country}".strip(", ")
+    cur = prefs.currency
+    return DiningRecommendations(
+        destination_label=loc,
+        dining_overview=(
+            f"Demo Mode: A sample dining guide for {loc} spanning budget markets, "
+            "traditional local spots, cafés, and upscale restaurants."
+        ),
+        places=[
+            RestaurantSpot(
+                name=f"{city} Central Food Market",
+                typology="Street Food & Markets",
+                price_tier="€ (Budget)",
+                avg_cost_per_person=f"{cur} 8–14",
+                neighborhood="Old Town",
+                must_try_dish="Fresh seasonal tapas & local street snacks",
+                why_go="Lively morning market with dozens of local stalls at unbeatable prices.",
+                practical_note="Go before 14:00; stroller and wheelchair accessible main aisles.",
+            ),
+            RestaurantSpot(
+                name=f"Bodega Tradicional {city}",
+                typology="Traditional / Local",
+                price_tier="€€ (Mid-Range)",
+                avg_cost_per_person=f"{cur} 20–30",
+                neighborhood="Historic Center",
+                must_try_dish="Slow-cooked regional specialty & house wine",
+                why_go="Family-run neighborhood favorite known for generous authentic portions.",
+                practical_note="Book ahead for Friday/Saturday dinner; outdoor terrace available.",
+            ),
+            RestaurantSpot(
+                name="Café del Mirador",
+                typology="Casual Bistro & Café",
+                price_tier="€ (Budget)",
+                avg_cost_per_person=f"{cur} 10–16",
+                neighborhood="Waterfront",
+                must_try_dish="Artisanal sandwiches & fresh-squeezed juice",
+                why_go="Relaxed sunny terrace ideal for a quick lunch or afternoon coffee.",
+                practical_note="Kid-friendly and pet-friendly outdoor seating.",
+            ),
+            RestaurantSpot(
+                name="Marisquería La Costa",
+                typology="Seafood / Regional Specialty",
+                price_tier="€€ (Mid-Range)",
+                avg_cost_per_person=f"{cur} 28–40",
+                neighborhood="Harbor / Beachfront",
+                must_try_dish="Grilled catch of the day & seafood rice",
+                why_go="Fresh daily catch right by the water with friendly service.",
+                practical_note="Lunch is the best time for fresh catch; ask for daily specials.",
+            ),
+            RestaurantSpot(
+                name="Verde & Terra Kitchen",
+                typology="Vegetarian / Healthy",
+                price_tier="€€ (Mid-Range)",
+                avg_cost_per_person=f"{cur} 16–24",
+                neighborhood="Creative Quarter",
+                must_try_dish="Roasted seasonal bowl & homemade hummus",
+                why_go="Bright, modern spot great for plant-based and light Mediterranean meals.",
+                practical_note="Step-free entrance and high chairs available.",
+            ),
+            RestaurantSpot(
+                name="Pastelería Antigua",
+                typology="Bakery & Sweets",
+                price_tier="€ (Budget)",
+                avg_cost_per_person=f"{cur} 5–9",
+                neighborhood="Main Square",
+                must_try_dish="Warm traditional morning pastry & espresso",
+                why_go="Beloved local bakery operating for decades—perfect breakfast stop.",
+                practical_note="Takeaway or standing counter; busiest around 09:00.",
+            ),
+            RestaurantSpot(
+                name=f"Ristorante Panoramico {city}",
+                typology="Fine Dining",
+                price_tier="€€€ (Upscale)",
+                avg_cost_per_person=f"{cur} 60–90",
+                neighborhood="Panoramic Hill / Promenade",
+                must_try_dish="Chef's seasonal tasting menu",
+                why_go="Special-occasion dining with modern twists on classic local ingredients.",
+                practical_note="Reservation required at least 3–5 days in advance.",
+            ),
+            RestaurantSpot(
+                name="Osteria del Porto",
+                typology="Traditional / Local",
+                price_tier="€ (Budget)",
+                avg_cost_per_person=f"{cur} 14–20",
+                neighborhood="Old Port",
+                must_try_dish="Daily set lunch menu (Menú del Día)",
+                why_go="Great-value weekday lunch menu popular with local workers and families.",
+                practical_note="Lunch menu usually served 13:00–15:30.",
+            ),
+        ],
     )
