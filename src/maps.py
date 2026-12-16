@@ -3,6 +3,7 @@ import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
+from urllib.parse import quote_plus
 
 import requests
 
@@ -11,6 +12,7 @@ from src.models import (
     HikingTrail,
     HospitalInfo,
     MapSpot,
+    RoadTripLeg,
     TrailWaypoint,
     TripItinerary,
 )
@@ -132,12 +134,14 @@ def ground_itinerary_coordinates(
         queries_to_resolve.add(trail.name)
         for wp in getattr(trail, "route_waypoints", None) or []:
             queries_to_resolve.add(wp.label)
+    for leg in getattr(itinerary, "road_trip_legs", None) or []:
+        queries_to_resolve.add(leg.to_place)
 
     resolved: dict[str, tuple[float, float] | None] = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {
             name: pool.submit(
-                geocode_near, name, city, country, ref_lat, ref_lon, 80.0, session
+                geocode_near, name, city, country, ref_lat, ref_lon, 900.0, session
             )
             for name in queries_to_resolve
         }
@@ -201,10 +205,22 @@ def ground_itinerary_coordinates(
             )
         )
 
+    # 3. Ground Road Trip Legs onto real town coordinates
+    grounded_legs: list[RoadTripLeg] = []
+    for leg in getattr(itinerary, "road_trip_legs", None) or []:
+        leg_hit = resolved.get(leg.to_place)
+        if leg_hit is not None:
+            grounded_legs.append(
+                leg.model_copy(update={"latitude": leg_hit[0], "longitude": leg_hit[1]})
+            )
+        else:
+            grounded_legs.append(leg)
+
     return itinerary.model_copy(
         update={
             "map_spots": grounded_spots,
             "hiking_trails": grounded_trails,
+            "road_trip_legs": grounded_legs,
         }
     )
 
@@ -436,3 +452,103 @@ def build_trail_gpx(trail: HikingTrail) -> str:
         "  </trk>\n"
         "</gpx>\n"
     )
+
+
+def google_maps_route_url(legs: list[RoadTripLeg], country: str = "") -> str:
+    """Build a 1-click Google Maps multi-stop driving directions URL."""
+    if not legs:
+        return "https://www.google.com/maps"
+    suffix = f", {country}" if country else ""
+    stops = [legs[0].from_place + suffix]
+    for leg in legs:
+        dest_name = leg.to_place + suffix
+        if dest_name != stops[-1]:
+            stops.append(dest_name)
+    origin = quote_plus(stops[0])
+    destination = quote_plus(stops[-1])
+    if len(stops) > 2:
+        waypoints = "|".join(quote_plus(s) for s in stops[1:-1][:9])
+        return f"https://www.google.com/maps/dir/?api=1&origin={origin}&destination={destination}&waypoints={waypoints}&travelmode=driving"
+    return f"https://www.google.com/maps/dir/?api=1&origin={origin}&destination={destination}&travelmode=driving"
+
+
+def build_road_trip_map_html(
+    legs: list[RoadTripLeg],
+    map_id: str = "road_trip_map",
+    height_px: int = 380,
+) -> str:
+    """Render an interactive Leaflet road-trip map connecting all overnight stops in order."""
+    points = [
+        {
+            "day": leg.day_number,
+            "label": f"Day {leg.day_number}: {leg.to_place}",
+            "detail": f"{leg.from_place} → {leg.to_place} ({leg.driving_km:.0f} km, ~{leg.driving_hours:g}h)",
+            "lat": leg.latitude,
+            "lon": leg.longitude,
+        }
+        for leg in legs
+    ]
+    points_json = json.dumps(points)
+    safe_id = escape(map_id)
+
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  html, body {{ margin: 0; padding: 0; font-family: sans-serif; }}
+  #{safe_id} {{ width: 100%; height: {height_px}px; border-radius: 10px; border: 1px solid #cbd5e1; }}
+  .rt-badge {{
+    background: #1d4ed8;
+    color: #fff;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    width: 24px;
+    height: 24px;
+    line-height: 20px;
+    text-align: center;
+    font-weight: 700;
+    font-size: 11px;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.35);
+  }}
+  .rt-start {{ background: #16a34a; }}
+  .rt-end {{ background: #9b2c2c; }}
+</style>
+</head>
+<body>
+<div id="{safe_id}"></div>
+<script>
+  const points = {points_json};
+  const map = L.map('{safe_id}', {{ scrollWheelZoom: false }});
+  L.tileLayer('https://{{s}}.tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png', {{
+    maxZoom: 18,
+    attribution: '&copy; OpenStreetMap contributors'
+  }}).addTo(map);
+
+  const latlngs = points.map(p => [p.lat, p.lon]);
+  if (latlngs.length > 1) {{
+    L.polyline(latlngs, {{ color: '#1d4ed8', weight: 4, opacity: 0.85 }}).addTo(map);
+  }}
+  points.forEach((p, idx) => {{
+    const cls = idx === 0 ? 'rt-badge rt-start' : (idx === points.length - 1 && points.length > 1 ? 'rt-badge rt-end' : 'rt-badge');
+    const icon = L.divIcon({{
+      className: '',
+      html: `<div class="${{cls}}">${{p.day}}</div>`,
+      iconSize: [24, 24],
+      iconAnchor: [12, 12]
+    }});
+    L.marker([p.lat, p.lon], {{ icon }})
+      .bindPopup(`<strong>${{p.label}}</strong><br/>${{p.detail}}`)
+      .addTo(map);
+  }});
+  if (latlngs.length > 1) {{
+    map.fitBounds(latlngs, {{ padding: [32, 32] }});
+  }} else if (latlngs.length === 1) {{
+    map.setView(latlngs[0], 9);
+  }}
+</script>
+</body>
+</html>
+"""

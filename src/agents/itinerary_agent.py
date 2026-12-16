@@ -42,9 +42,16 @@ def build_itinerary_prompt(
         for i in range(prefs.trip_days)
     )
 
+    road_trip_instruction = (
+        f"9. ROAD TRIP MODE (MANDATORY): Design a realistic multi-stop CAR ROAD TRIP loop/route covering a great part of {destination.country} (starting and ending at a practical airport/rental hub like {destination.city} or the country's main hub). "
+        f"Keep daily driving comfortable (~1.5 to 4.5 hours per day). Populate `road_trip_legs` with ONE entry per day (day_number 1 to {prefs.trip_days}) specifying real towns for `from_place`, `to_place`, `overnight_stay`, realistic `driving_km`, `driving_hours`, `scenic_stops_on_the_way`, and GPS coordinates of `to_place`. Include car rental pickup/drop-off and fuel tips in `transport_plan`!"
+        if prefs.is_road_trip
+        else "9. Leave `road_trip_legs` empty (`[]`) unless this is a multi-stop driving road trip."
+    )
+
     return f"""
 You are an expert travel itinerary architect (Agent 3: Itinerary Builder).
-Create a realistic, well-paced **{prefs.trip_days}-day itinerary** for **{destination.city}, {destination.country}**.
+Create a realistic, well-paced **{prefs.trip_days}-day {'multi-stop road trip' if prefs.is_road_trip else 'itinerary'}** for **{destination.city}, {destination.country}**.
 
 EXACT TRAVEL CALENDAR (USE THESE REAL DAYS OF THE WEEK):
 {calendar_days}
@@ -76,6 +83,7 @@ RULES:
 6. All cost numbers MUST be in {prefs.currency} for the whole group of {prefs.num_travellers} traveller(s).
 7. Populate `map_spots` with 5 to 8 real, official OpenStreetMap-searchable place names in/around {destination.city}, {destination.country} (exact town names, beaches, miradors, plazas, or landmarks—never generic labels).
 8. Populate `hiking_trails` with 2 to 4 real local trekking, coastal walk, or hiking paths near {destination.city}, {destination.country}. For EACH trail, provide a real searchable `start_point`, distance in km, duration, elevation gain, practical safety/gear tips, AND 4 to 7 ordered `route_waypoints` where EVERY waypoint `label` is a real, named, searchable local landmark, beach, peak, mirador, or village along the path (so our OpenStreetMap geocoder can snap every point accurately onto land).
+{road_trip_instruction}
 """.strip()
 
 

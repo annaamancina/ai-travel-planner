@@ -35,8 +35,10 @@ from src.agents.safety_agent import (
 )
 from src.database import delete_saved_trip, list_saved_trips, save_trip
 from src.maps import (
+    build_road_trip_map_html,
     build_trail_gpx,
     build_trail_map_html,
+    google_maps_route_url,
     ground_itinerary_coordinates,
     waymarked_trails_url,
 )
@@ -153,6 +155,7 @@ TRAVEL_GROUP_OPTIONS = [
     "Other (write my own)",
 ]
 TRIP_TYPE_OPTIONS = [
+    "Road Trip",
     "City Break",
     "Beach",
     "Nature",
@@ -249,6 +252,33 @@ def render_itinerary_view(
                 st.caption("TRANSPORT PLAN")
                 st.write(itinerary.transport_plan)
 
+        # Road Trip Driving Legs Table (if this is a multi-stop car road trip!)
+        rt_legs = getattr(itinerary, "road_trip_legs", None) or []
+        if rt_legs:
+            total_km = sum(l.driving_km for l in rt_legs)
+            total_hrs = sum(l.driving_hours for l in rt_legs)
+            route_url = google_maps_route_url(rt_legs, selected_dest.country)
+            st.markdown("#### Road trip driving route")
+            rm1, rm2, rm3 = st.columns(3)
+            rm1.metric("Total distance", f"{total_km:,.0f} km")
+            rm2.metric("Total drive time", f"~{total_hrs:.1f} hrs")
+            rm3.metric("Stops / Legs", f"{len(rt_legs)} days")
+            st.markdown(f"[Open full multi-stop driving route in Google Maps]({route_url})")
+            rt_df = pd.DataFrame(
+                [
+                    {
+                        "Day": l.day_number,
+                        "Route": f"{l.from_place} → {l.to_place}",
+                        "Distance": f"{l.driving_km:.0f} km",
+                        "Drive": f"~{l.driving_hours:g}h",
+                        "Overnight": l.overnight_stay,
+                        "Scenic stops": l.scenic_stops_on_the_way,
+                    }
+                    for l in rt_legs
+                ]
+            )
+            st.dataframe(rt_df, use_container_width=True, hide_index=True)
+
         for day in itinerary.days:
             day_date = prefs.start_date + timedelta(days=day.day_number - 1)
             day_label = day_date.strftime("%A, %b %d")
@@ -312,6 +342,16 @@ def render_itinerary_view(
 
     # --- Sub-tab 2: Destination Map & Topographic Hiking Trails (Komoot GPX) ---
     with sub_maps:
+        rt_legs = getattr(itinerary, "road_trip_legs", None) or []
+        if rt_legs:
+            route_url = google_maps_route_url(rt_legs, selected_dest.country)
+            st.markdown(f"#### Road trip route map — {selected_dest.country}")
+            st.caption(
+                f"Green = Day 1 · Blue = Overnight stops · Red = Final stop · [Open full driving route in Google Maps]({route_url})"
+            )
+            rt_map_html = build_road_trip_map_html(rt_legs, height_px=380)
+            components.html(rt_map_html, height=395)
+            st.divider()
         map_rows = []
         for spot in itinerary.map_spots:
             color = "#16a34a" if spot.spot_type == "Trailhead" else "#111827"
@@ -555,6 +595,7 @@ with tab_prefs:
     )
     default_discover = saved.discover_affordable if saved else True
     default_destinations_str = ", ".join(saved.destinations) if saved else ""
+    default_road_trip = getattr(saved, "is_road_trip", False) if saved else False
     default_trip_types = saved.trip_types if saved else ["Cultural", "Food & Wine"]
     default_accomm_idx = (
         ACCOMMODATION_OPTIONS.index(saved.accommodation_preference) if saved else 1
@@ -656,6 +697,11 @@ with tab_prefs:
             value=default_destinations_str,
             placeholder="e.g., Finland, or Lisbon, Valencia, Crete",
             help="If you type a country (like Finland), the app will ONLY propose trip options inside Finland and will never change your destination.",
+        )
+        is_road_trip = st.toggle(
+            "Road trip mode (rent a car & drive a multi-stop route across the country/region)",
+            value=default_road_trip,
+            help="Plans a multi-stop driving itinerary with overnight stops, daily km, route map, and Google Maps driving link.",
         )
 
         s_col1, s_col2 = st.columns(2)
@@ -766,6 +812,10 @@ with tab_prefs:
             or bool(children_ages.strip())
         )
         has_pets = travelling_with_pets or bool(pet_details.strip())
+        final_is_road_trip = is_road_trip or ("Road Trip" in trip_types)
+        final_transport = list(transport_preferences)
+        if final_is_road_trip and "Car Rental" not in final_transport:
+            final_transport.append("Car Rental")
         try:
             prefs = TripPreferences(
                 num_travellers=int(num_travellers),
@@ -783,9 +833,10 @@ with tab_prefs:
                 date_flexibility=date_flexibility,
                 discover_affordable=discover_affordable,
                 destinations=destinations_list,
+                is_road_trip=final_is_road_trip,
                 trip_types=trip_types,
                 accommodation_preference=accommodation_preference,
-                transport_preferences=transport_preferences,
+                transport_preferences=final_transport,
                 interests=interests.strip(),
                 custom_trip_idea=custom_trip_idea.strip(),
                 accessibility_needs=accessibility_needs,

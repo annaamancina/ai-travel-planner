@@ -47,12 +47,21 @@ def build_destination_prompt(prefs: TripPreferences) -> str:
         else "No pets"
     )
 
+    road_trip_note = (
+        "ROAD TRIP MODE ENABLED: The user wants to RENT A CAR and drive a multi-stop scenic road trip across a large region/country! "
+        "For each of the 3 options, put the route/region name in `city` (e.g., 'Southern Coast & Lakeland Loop' or 'Lapland Arctic Road Trip') and the country in `country`. "
+        "Include car rental + fuel + flights/ferries in `estimated_costs.transport`!"
+        if prefs.is_road_trip
+        else "Standard base-city trip."
+    )
+
     return f"""
 You are an expert travel planning AI agent (Agent 1: Destination Discovery).
 Recommend exactly 3 distinct, realistic travel options that best match the user's preferences and stay as close to their total budget as possible.
 
 USER TRIP PREFERENCES:
 - Travellers: {prefs.num_travellers} ({prefs.travel_group})
+- Road trip / multi-stop car tour: {road_trip_note}
 - Travelling with child/kids: {kids_note}
 - Travelling with pets/animals: {pets_note}
 - Departure city/airport: {prefs.departure_city}

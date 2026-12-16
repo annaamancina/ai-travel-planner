@@ -24,13 +24,20 @@ def build_activity_prompt(
         else "No pets"
     )
 
+    road_trip_note = (
+        "ROAD TRIP MODE: The user has a rental car and will drive across multiple stops along this route/region. Propose highlights, national parks, viewpoints, and experiences spread across different stops of the road trip!"
+        if prefs.is_road_trip
+        else "Standard single-base trip."
+    )
+
     return f"""
 You are an expert local travel curator (Agent 2: Location Activities & Budget Estimator).
 The user selected **{destination.city}, {destination.country}** for their trip.
 Propose 8 to 10 diverse, realistic, location-specific activities and experiences with accurate estimated costs.
 
 TRIP CONTEXT:
-- Destination: {destination.city}, {destination.country}
+- Destination / Route: {destination.city}, {destination.country}
+- Road trip mode: {road_trip_note}
 - Travellers: {prefs.num_travellers} ({prefs.travel_group})
 - Children: {kids_note}
 - Pets / Animals: {pets_note}
