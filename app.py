@@ -1116,19 +1116,31 @@ with tab_acts:
         )
 
         st.divider()
+        multi_city_road_trip = st.toggle(
+            f"Multi-city journey on the road (drive across {selected_dest.country} & sleep in different towns, not just 1 city)",
+            value=getattr(prefs, "is_road_trip", False),
+            key="tab3_road_trip_toggle",
+        )
+        build_label = (
+            f"Build {prefs.trip_days}-day road trip across {selected_dest.country}"
+            if multi_city_road_trip
+            else f"Build {prefs.trip_days}-day itinerary for {selected_dest.city}"
+        )
         if st.button(
-            f"Build {prefs.trip_days}-day itinerary for {selected_dest.city}",
+            build_label,
             type="primary",
             use_container_width=True,
         ):
+            prefs_for_build = prefs.model_copy(update={"is_road_trip": multi_city_road_trip})
+            st.session_state["trip_preferences"] = prefs_for_build
             try:
                 with st.spinner(
-                    f"Building itinerary, museum-aware schedule & trail maps for {selected_dest.city}..."
+                    f"Building your {'multi-city road trip across ' + selected_dest.country if multi_city_road_trip else 'itinerary for ' + selected_dest.city}..."
                 ):
                     itinerary = (
-                        get_demo_itinerary(prefs, selected_dest, selected_activities)
+                        get_demo_itinerary(prefs_for_build, selected_dest, selected_activities)
                         if use_demo_mode
-                        else build_itinerary(prefs, selected_dest, selected_activities)
+                        else build_itinerary(prefs_for_build, selected_dest, selected_activities)
                     )
                 st.session_state["final_itinerary"] = itinerary
                 st.toast("Itinerary ready. Open the Itinerary tab.")

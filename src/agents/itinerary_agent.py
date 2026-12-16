@@ -42,16 +42,26 @@ def build_itinerary_prompt(
         for i in range(prefs.trip_days)
     )
 
-    road_trip_instruction = (
-        f"9. ROAD TRIP MODE (MANDATORY): Design a realistic multi-stop CAR ROAD TRIP loop/route covering a great part of {destination.country} (starting and ending at a practical airport/rental hub like {destination.city} or the country's main hub). "
-        f"Keep daily driving comfortable (~1.5 to 4.5 hours per day). Populate `road_trip_legs` with ONE entry per day (day_number 1 to {prefs.trip_days}) specifying real towns for `from_place`, `to_place`, `overnight_stay`, realistic `driving_km`, `driving_hours`, `scenic_stops_on_the_way`, and GPS coordinates of `to_place`. Include car rental pickup/drop-off and fuel tips in `transport_plan`!"
-        if prefs.is_road_trip
-        else "9. Leave `road_trip_legs` empty (`[]`) unless this is a multi-stop driving road trip."
-    )
+    if prefs.is_road_trip:
+        pacing_rule = (
+            f"3. TRUE JOURNEY ON THE ROAD (MANDATORY — DO NOT STAY IN ONLY 1 CITY): "
+            f"You MUST move progressively across at least 3 to {min(prefs.trip_days, 6)} DIFFERENT towns, cities, and regions of {destination.country}! "
+            f"Change overnight stays along the journey—do NOT base the user in a single city. "
+            f"In `accommodation_recommendation`, list the sequence of overnight towns (e.g., 'Nights 1–2: Town A, Night 3: Town B, Nights 4–5: Town C')."
+        )
+        road_trip_instruction = (
+            f"9. MULTI-STOP DRIVING LEGS (MANDATORY): Populate `road_trip_legs` with ONE entry per day (day_number 1 to {prefs.trip_days}) "
+            f"showing a real continuous road-trip journey across {destination.country} (comfortable driving ~1.5 to 4.5h/day). "
+            f"Every leg must have real towns for `from_place`, `to_place`, and `overnight_stay`, realistic `driving_km`, `driving_hours`, "
+            f"`scenic_stops_on_the_way`, and GPS coordinates of `to_place`. Include car rental pickup/drop-off & fuel tips in `transport_plan`!"
+        )
+    else:
+        pacing_rule = "3. Group nearby neighborhoods together so the schedule is realistic and not rushed."
+        road_trip_instruction = "9. Leave `road_trip_legs` empty (`[]`) unless this is a multi-stop driving road trip."
 
     return f"""
 You are an expert travel itinerary architect (Agent 3: Itinerary Builder).
-Create a realistic, well-paced **{prefs.trip_days}-day {'multi-stop road trip' if prefs.is_road_trip else 'itinerary'}** for **{destination.city}, {destination.country}**.
+Create a realistic, well-paced **{prefs.trip_days}-day {'multi-city journey on the road (car road trip across multiple towns & regions)' if prefs.is_road_trip else 'itinerary'}** for **{destination.city}, {destination.country}**.
 
 EXACT TRAVEL CALENDAR (USE THESE REAL DAYS OF THE WEEK):
 {calendar_days}
@@ -77,7 +87,7 @@ USER'S SELECTED ACTIVITIES (MUST include all of these across the days):
 RULES:
 1. Generate exactly {prefs.trip_days} day(s) in `days` (day_number 1 to {prefs.trip_days}). Include the day of the week in each day's `theme` (e.g., 'Monday: Historic Center & Sunset').
 2. MUSEUM & ATTRACTION OPENING DAYS: Pay strict attention to the exact days of the week above! Never schedule a museum or landmark on its weekly closing day (for instance, many European museums close on Mondays or Tuesdays). Explicitly mention key opening/closing-day notes when recommending museums.
-3. Group nearby neighborhoods together so the schedule is realistic and not rushed.
+{pacing_rule}
 4. Account for arrival on Day 1 and departure on Day {prefs.trip_days}.
 5. Include specific local meal suggestions each day that fit the user's budget.
 6. All cost numbers MUST be in {prefs.currency} for the whole group of {prefs.num_travellers} traveller(s).

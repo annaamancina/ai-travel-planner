@@ -48,8 +48,8 @@ def build_destination_prompt(prefs: TripPreferences) -> str:
     )
 
     road_trip_note = (
-        "ROAD TRIP MODE ENABLED: The user wants to RENT A CAR and drive a multi-stop scenic road trip across a large region/country! "
-        "For each of the 3 options, put the route/region name in `city` (e.g., 'Southern Coast & Lakeland Loop' or 'Lapland Arctic Road Trip') and the country in `country`. "
+        "ROAD TRIP / JOURNEY ON THE ROAD MODE (STRICT): The user wants to RENT A CAR and do a multi-city journey sleeping in DIFFERENT towns along the route—NOT staying in just 1 city! "
+        "For each of the 3 options, put the multi-city route in `city` (e.g., 'Helsinki → Savonlinna → Kuopio → Turku' or 'Rovaniemi → Levi → Inari → Kuusamo') and the country in `country`. "
         "Include car rental + fuel + flights/ferries in `estimated_costs.transport`!"
         if prefs.is_road_trip
         else "Standard base-city trip."
