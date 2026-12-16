@@ -640,18 +640,23 @@ with tab_prefs:
 
         st.divider()
         st.markdown("#### Destination & style")
-        dest_col1, dest_col2 = st.columns([1.2, 1.8])
-        with dest_col1:
-            discover_affordable = st.toggle(
-                "Discover affordable destinations automatically",
-                value=default_discover,
-            )
-        with dest_col2:
-            destinations_raw = st.text_input(
-                "Specific destinations (optional, comma-separated)",
-                value=default_destinations_str,
-                placeholder="e.g., Lisbon, Valencia, Crete",
-            )
+        dest_mode_options = [
+            "I already have a destination (stay strictly in this country/city)",
+            "I have no idea — suggest multiple destinations for me",
+        ]
+        default_mode_idx = 1 if (default_discover and not default_destinations_str) else 0
+        dest_mode = st.radio(
+            "Destination mode",
+            options=dest_mode_options,
+            index=default_mode_idx,
+            horizontal=True,
+        )
+        destinations_raw = st.text_input(
+            "Destination country or city (if you have one in mind)",
+            value=default_destinations_str,
+            placeholder="e.g., Finland, or Lisbon, Valencia, Crete",
+            help="If you type a country (like Finland), the app will ONLY propose trip options inside Finland and will never change your destination.",
+        )
 
         s_col1, s_col2 = st.columns(2)
         with s_col1:
@@ -741,6 +746,10 @@ with tab_prefs:
         destinations_list = [
             item.strip() for item in destinations_raw.split(",") if item.strip()
         ]
+        # If the user typed a destination, strictly lock to it unless they chose "I have no idea" AND left the box blank
+        discover_affordable = (
+            dest_mode.startswith("I have no idea") and len(destinations_list) == 0
+        )
         budget_type = "per_person" if budget_type_label == "Per person" else "total"
         final_travel_group = (
             custom_travel_group.strip()
@@ -815,13 +824,27 @@ with tab_dest:
         st.info("Save your trip details in **Preferences** first.")
     else:
         prefs = st.session_state["trip_preferences"]
-        d_top1, d_top2 = st.columns([3, 1.2])
+        d_top1, d_top2 = st.columns([3, 1.4])
+        locked_dests = ", ".join(prefs.destinations)
         with d_top1:
-            st.subheader("Compare destinations")
-            st.caption("Three tailored options balanced against your budget and travel style.")
+            if locked_dests and not prefs.discover_affordable:
+                st.subheader(f"Trip options in {locked_dests}")
+                st.caption(
+                    f"Three feasible options strictly within {locked_dests} tailored to your budget and interests."
+                )
+            else:
+                st.subheader("Discover destinations")
+                st.caption(
+                    "Three tailored destinations balanced against your budget and travel style."
+                )
         with d_top2:
+            btn_label = (
+                f"Find options in {locked_dests}"
+                if (locked_dests and not prefs.discover_affordable)
+                else "Suggest destinations"
+            )
             find_dest_clicked = st.button(
-                "Find destinations",
+                btn_label,
                 type="primary",
                 use_container_width=True,
             )

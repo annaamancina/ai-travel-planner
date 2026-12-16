@@ -9,12 +9,31 @@ from src.models import (
 
 def build_destination_prompt(prefs: TripPreferences) -> str:
     """Turn the structured TripPreferences object into clear instructions for Agent 1."""
-    destination_instruction = (
-        f"The user wants to discover affordable destinations automatically. "
-        f"Optional ideas they mentioned: {', '.join(prefs.destinations) or 'None'}."
-        if prefs.discover_affordable
-        else f"Focus specifically on these candidate destinations: {', '.join(prefs.destinations)}."
-    )
+    if prefs.destinations and not prefs.discover_affordable:
+        chosen = ", ".join(prefs.destinations)
+        destination_instruction = (
+            f"STRICT DESTINATION LOCK: The user explicitly chose: {chosen}. "
+            f"ALL 3 recommended options MUST stay strictly inside {chosen}! "
+            f"If the user named a country (e.g. 'Finland'), propose 3 different cities, regions, "
+            f"or feasible trip bases INSIDE that exact country (e.g., capital, nature/lakes, Lapland/coast). "
+            f"If the user named a single city, propose 3 distinct ways/neighborhoods/day-trip bases centered on that city. "
+            f"NEVER change the country or suggest a different country! "
+            f"If their budget is tight for {chosen}, keep all 3 options strictly inside {chosen} and "
+            f"propose the most feasible, budget-smart ways to do it honestly."
+        )
+        strict_rule = (
+            f"4. MANDATORY: Every single recommendation MUST be in {chosen}. "
+            f"Do NOT recommend any city outside {chosen}."
+        )
+    else:
+        destination_instruction = (
+            "DISCOVERY MODE: The user has no fixed destination yet and wants you to propose "
+            "3 distinct, realistic, affordable destinations that fit their departure city, budget, and interests."
+        )
+        strict_rule = (
+            "4. Propose 3 meaningfully different destinations across suitable countries/regions "
+            "(e.g., best value, best overall match, hidden gem)."
+        )
 
     kids_note = (
         f"YES — travelling with child/children (ages: {prefs.children_ages or 'unspecified'}). Prioritize child-friendly, safe destinations with reasonable travel times."
@@ -30,7 +49,7 @@ def build_destination_prompt(prefs: TripPreferences) -> str:
 
     return f"""
 You are an expert travel planning AI agent (Agent 1: Destination Discovery).
-Recommend exactly 3 distinct, realistic travel destinations that best match the user's preferences and stay within their total budget whenever possible.
+Recommend exactly 3 distinct, realistic travel options that best match the user's preferences and stay as close to their total budget as possible.
 
 USER TRIP PREFERENCES:
 - Travellers: {prefs.num_travellers} ({prefs.travel_group})
@@ -40,7 +59,7 @@ USER TRIP PREFERENCES:
 - Total group budget: {prefs.total_budget:.2f} {prefs.currency} ({prefs.budget_per_person:.2f} {prefs.currency} per person)
 - Travel dates: {prefs.start_date.isoformat()} to {prefs.end_date.isoformat()} ({prefs.trip_days} days)
 - Date flexibility: {prefs.date_flexibility}
-- Destination preference: {destination_instruction}
+- Destination rule: {destination_instruction}
 - Trip types: {', '.join(prefs.trip_types)}
 - User's own custom trip idea / notes: {prefs.custom_trip_idea or 'None'}
 - Accommodation preference: {prefs.accommodation_preference}
@@ -50,7 +69,8 @@ USER TRIP PREFERENCES:
 RULES:
 1. All cost estimates MUST be in {prefs.currency} and represent the TOTAL for all {prefs.num_travellers} traveller(s) across all {prefs.trip_days} days.
 2. Be realistic about transport costs from {prefs.departure_city}.
-3. Make the 3 options meaningfully different (e.g., best value, best overall match, hidden gem).
+3. Make the 3 options meaningfully different (e.g., best value, best overall match, scenic/hidden gem).
+{strict_rule}
 """.strip()
 
 
